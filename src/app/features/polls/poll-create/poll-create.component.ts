@@ -1,4 +1,4 @@
-import { Component, HostListener, Output, EventEmitter } from '@angular/core';
+import { Component, HostListener, Output, EventEmitter, OnDestroy } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { Router } from '@angular/router';
@@ -35,7 +35,7 @@ export interface Question {
   templateUrl: './poll-create.component.html',
   styleUrl: './poll-create.component.scss'
 })
-export class PollCreateComponent {
+export class PollCreateComponent implements OnDestroy {
   /** The title of the survey. */
   surveyName: string = '';
   /** The optional end date for the survey (YYYY-MM-DD format). */
@@ -54,6 +54,14 @@ export class PollCreateComponent {
   showPublishPopup: boolean = false;
   /** Stores the backend ID of the newly created poll. */
   createdPollId: string | null = null;
+  /** True while the survey is being saved, used to prevent double submissions. */
+  isSubmitting: boolean = false;
+  /** True if the last save attempt failed, used to show an error popup. */
+  publishFailed: boolean = false;
+  /** Handle of the auto-close timer for the success popup. */
+  private autoCloseTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Counter for generating unique question IDs (never reused after deletion). */
+  private nextQuestionId: number = 2;
 
   /** Event emitted when the create modal is closed without submitting. */
   @Output() closePopup = new EventEmitter<void>();
@@ -98,6 +106,16 @@ export class PollCreateComponent {
   ];
 
   constructor(private router: Router, private pollService: PollService) { }
+
+  /** Clears any pending timers when the component is destroyed. */
+  ngOnDestroy(): void {
+    this.clearAutoCloseTimer();
+  }
+
+  /** True if an end date is set and lies before today. */
+  get isEndDateInPast(): boolean {
+    return !!this.endDate && this.endDate < this.minDate;
+  }
 
   /**
    * Handles the cancel action. Closes the success popup if already published,
@@ -168,9 +186,8 @@ export class PollCreateComponent {
 
   /** Adds a new, empty question block to the survey. */
   addQuestion(): void {
-    const nextId = this.questions.length + 1;
     this.questions.push({
-      id: nextId,
+      id: this.nextQuestionId++,
       text: '',
       allowMultiple: false,
       options: [
@@ -233,11 +250,22 @@ export class PollCreateComponent {
    * based on whether the creation was successful.
    */
   closePublishPopup(): void {
+    this.clearAutoCloseTimer();
+    if (!this.showPublishPopup) return;
     this.showPublishPopup = false;
     if (this.createdPollId) {
       this.surveyCreated.emit(this.createdPollId);
     } else {
-      this.closePopup.emit();
+      // Save failed: keep the form open so the user can retry.
+      this.publishFailed = false;
+    }
+  }
+
+  /** Cancels the auto-close timer of the success popup, if running. */
+  private clearAutoCloseTimer(): void {
+    if (this.autoCloseTimer) {
+      clearTimeout(this.autoCloseTimer);
+      this.autoCloseTimer = null;
     }
   }
 
@@ -248,7 +276,7 @@ export class PollCreateComponent {
   isFormValid(): boolean {
     if (!this.surveyName || this.surveyName.trim() === '') return false;
     if (!this.category || this.category.trim() === '') return false;
-    if (this.endDate && this.endDate < this.minDate) return false;
+    if (this.isEndDateInPast) return false;
     if (this.questions.length === 0) return false;
 
     for (const q of this.questions) {
@@ -265,11 +293,17 @@ export class PollCreateComponent {
    * Sets submission state, validates, and triggers backend save.
    */
   async publishSurvey(): Promise<void> {
+    if (this.isSubmitting || this.createdPollId) return;
     this.submitted = true;
     if (!this.isFormValid()) return;
 
-    const savedId = await this.saveToBackend();
-    this.handleSaveResult(savedId);
+    this.isSubmitting = true;
+    try {
+      const savedId = await this.saveToBackend();
+      this.handleSaveResult(savedId);
+    } finally {
+      this.isSubmitting = false;
+    }
   }
 
   /**
@@ -294,11 +328,14 @@ export class PollCreateComponent {
    * @param savedId The returned ID if successful, or null if it failed.
    */
   private handleSaveResult(savedId: string | null): void {
+    this.clearAutoCloseTimer();
     if (savedId) {
       this.createdPollId = savedId;
+      this.publishFailed = false;
       this.showPublishPopup = true;
-      setTimeout(() => this.closePublishPopup(), 6000);
+      this.autoCloseTimer = setTimeout(() => this.closePublishPopup(), 6000);
     } else {
+      this.publishFailed = true;
       this.showPublishPopup = true;
     }
   }

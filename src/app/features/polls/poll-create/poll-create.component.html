@@ -33,13 +33,14 @@
                     <div class="sub-fields-row">
                         <div class="field-group">
                             <label class="field-label">Set end date <span class="optional">(optional)</span></label>
-                            <div class="input-with-trash">
-                                <input type="text" class="form-input" [(ngModel)]="endDate" placeholder=""
+                            <div class="input-with-trash" style="position: relative;">
+                                <input type="text" class="form-input" [class.input-error]="isEndDateInPast" [(ngModel)]="endDate" placeholder=""
                                     [min]="minDate" onfocus="(this.type='date')" onblur="if(!this.value)this.type='text'">
                                 <button class="icon-trash-btn" type="button" (click)="clearEndDate()"
                                     title="Delete end date">
                                     <img src="icons/Delete.svg" alt="Delete-icon">
                                 </button>
+                                <span class="error-text" [class.visible]="isEndDateInPast">End date can't be in the past</span>
                             </div>
                         </div>
 
@@ -150,16 +151,20 @@
         </div>
 
         <div class="card-footer">
-            <button class="publish-btn" type="button"
-                (click)="publishSurvey()">Publish</button>
+            <button class="publish-btn" type="button" [disabled]="isSubmitting || !!createdPollId"
+                (click)="publishSurvey()">{{ isSubmitting ? 'Publishing...' : 'Publish' }}</button>
         </div>
     </div>
 
     @if (showPublishPopup) {
-    <div class="publish-popup" [class.slide-in]="showPublishPopup">
+    <div class="publish-popup" [class.slide-in]="showPublishPopup" [class.error]="publishFailed">
         <img src="icons/close_btn_dark.svg" alt="close-icon" class="close-icon" (click)="closePublishPopup()">
         <div class="popup-text">
+            @if (publishFailed) {
+            <span class="popup-subtitle">Something went wrong.<br> Please try again.</span>
+            } @else {
             <span class="popup-subtitle">Your survey is now<br> published</span>
+            }
         </div>
     </div>
     }

@@ -25,27 +25,67 @@ export class PollSupabaseService {
     category: string;
     options: string[];
   }): Promise<string | null> {
-    const pollId = await this.insertPoll(pollData);
-    if (!pollId) return null;
-    await this.insertPollOptions(pollId, pollData.options);
-    return pollId;
+    try {
+      const pollId = await this.insertPoll(pollData);
+      if (!pollId) return null;
+      const optionsSaved = await this.insertPollOptions(pollId, pollData.options);
+      if (!optionsSaved) {
+        await this.deletePoll(pollId);
+        return null;
+      }
+      return pollId;
+    } catch (err) {
+      console.error('[PollSupabaseService] Unexpected error while saving poll:', err);
+      return null;
+    }
   }
 
-  private async insertPoll(pollData: any): Promise<string | null> {
+  /**
+   * Inserts the poll row itself.
+   * @returns The new poll ID, or null if the insert failed.
+   */
+  private async insertPoll(pollData: {
+    title: string;
+    description: string;
+    category: string;
+  }): Promise<string | null> {
     const { data: poll, error: pollError } = await this.supabaseService.client
       .from('polls')
       .insert({ title: pollData.title, description: pollData.description, category: pollData.category })
       .select('id')
       .single();
-    return (pollError || !poll) ? null : poll.id;
+    if (pollError || !poll) {
+      console.error('[PollSupabaseService] Failed to insert poll:', pollError);
+      return null;
+    }
+    return poll.id;
   }
 
-  private async insertPollOptions(pollId: string, options: string[]): Promise<void> {
+  /**
+   * Inserts all non-empty answer options for a poll.
+   * @returns True on success (or if there was nothing to insert), false on failure.
+   */
+  private async insertPollOptions(pollId: string, options: string[]): Promise<boolean> {
     const optionsToInsert = options
       .filter(opt => opt.trim().length > 0)
       .map(opt => ({ poll_id: pollId, option_text: opt }));
-    if (optionsToInsert.length > 0) {
-      await this.supabaseService.client.from('poll_options').insert(optionsToInsert);
+    if (optionsToInsert.length === 0) return true;
+    const { error } = await this.supabaseService.client.from('poll_options').insert(optionsToInsert);
+    if (error) {
+      console.error('[PollSupabaseService] Failed to insert poll options:', error);
+      return false;
+    }
+    return true;
+  }
+
+  /**
+   * Removes a poll again (used to roll back a half-saved poll).
+   * @param pollId The poll ID to delete.
+   */
+  private async deletePoll(pollId: string): Promise<void> {
+    const { error } = await this.supabaseService.client.from('polls').delete().eq('id', pollId);
+    if (error) {
+      console.error('[PollSupabaseService] Failed to roll back poll ' + pollId + ':', error);
     }
   }
 
